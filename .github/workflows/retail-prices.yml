@@ -35,7 +35,8 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts --no-audit
       - run: node --test tests/security/retail-parsers.test.mjs tests/security/barcelona-parsers.test.mjs tests/security/retail-updater.test.mjs
-      - id: refresh
+      - name: Refresh public prices and report unavailable sources
+        id: refresh
         continue-on-error: true
         run: node scripts/update-retail-prices.cjs
       - name: Commit only public prices, preserving source dates
@@ -47,5 +48,6 @@ jobs:
             git commit -m "Refresh public supermarket price snapshot"
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
-      - if: steps.refresh.outcome == 'failure'
+      - name: Fail on invalid data or a complete refresh failure
+        if: steps.refresh.outcome == 'failure'
         run: exit 1

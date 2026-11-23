@@ -40,7 +40,7 @@ const pages: [Retailer, Family, string][] = [
   ['dia', 'eggs', '/huevos-leche-y-mantequilla/huevos/c/L2055'],
   ['dia', 'milk', '/huevos-leche-y-mantequilla/leche/c/L2051'],
   ['dia', 'rice', '/arroz-pastas-y-legumbres/arroz/c/L2042'],
-  ['dia', 'pasta', '/arroz-pastas-y-legumbres/macarrones-espaguetis-y-pastas-secas/c/L2044'],
+  ['dia', 'pasta', '/arroz-pastas-y-legumbres/macarrones-espaguetis-y-pastas/c/L2044'],
   ['dia', 'oil', '/aceites-salsas-y-especias/aceites/c/L2046'],
   ['dia', 'fruit', '/frutas/c/L105'],
   ['dia', 'vegetables', '/verduras/c/L104'],

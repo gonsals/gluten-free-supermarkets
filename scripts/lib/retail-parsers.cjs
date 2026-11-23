@@ -233,7 +233,7 @@ function dia(html, checkedAt, context = {}) {
   const match = html.match(/<script id="vike_pageContext"[^>]*>([\s\S]*?)<\/script>/);
   if (!match) throw new Error('Missing DIA page data');
   const state = JSON.parse(match[1]).INITIAL_STATE;
-  const products = state?.l2?.plp_items?.length ? state.l2.plp_items : state?.l1?.items;
+  const products = Array.isArray(state?.l2?.plp_items) ? state.l2.plp_items : state?.l1?.items;
   if (!Array.isArray(products)) throw new Error('Unexpected DIA catalog');
   return products.flatMap((p) => {
     const b = base('dia', p.sku_id, p.display_name, `${SOURCES.dia}${p.url}`, checkedAt, p.image);

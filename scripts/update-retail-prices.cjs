@@ -29,6 +29,7 @@ const jobs = [
   },
   ...categoryPages(),
 ];
+class SourceUnavailable extends Error {}
 async function read(url) {
   const controller = new AbortController(),
     timeout = setTimeout(() => controller.abort(), 10000);
@@ -41,7 +42,11 @@ async function read(url) {
         'User-Agent': 'MesaPriceCatalog/1.0 (+https://github.com/gonsals/gluten-free-supermarkets)',
       },
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      const ErrorType =
+        [403, 429].includes(res.status) || res.status >= 500 ? SourceUnavailable : Error;
+      throw new ErrorType(`HTTP ${res.status}`);
+    }
     const chunks = [];
     let size = 0;
     for await (const chunk of res.body) {
@@ -53,6 +58,15 @@ async function read(url) {
       chunks.push(Buffer.from(chunk));
     }
     return Buffer.concat(chunks).toString('utf8');
+  } catch (e) {
+    // Redirects indicate an outdated fixed URL, rather than a network outage.
+    if (
+      e.name === 'AbortError' ||
+      e.name === 'TimeoutError' ||
+      (e.message === 'fetch failed' && e.cause?.message !== 'unexpected redirect')
+    )
+      throw new SourceUnavailable(e.cause?.code || e.message);
+    throw e;
   } finally {
     clearTimeout(timeout);
   }
@@ -71,7 +85,9 @@ async function main() {
     attemptedAt: checkedAt,
   }));
   const entries = [],
-    sources = [];
+    sources = [],
+    failures = [],
+    summary = [];
   let refreshed = 0;
   for (const retailer of Object.keys(retailerNames)) {
     if (selected && selected !== retailer) {
@@ -93,7 +109,9 @@ async function main() {
           group: job.group,
           ...(retailer === 'mercadona' ? { warehouse: 'bcn1' } : {}),
         });
-        if (!rows.length || rows.some((p) => p.group !== job.group))
+        // DIA validates the page structure before filtering stock and variable weights.
+        // A recognized empty list replaces old prices; a missing/broken page still throws.
+        if ((!rows.length && retailer !== 'dia') || rows.some((p) => p.group !== job.group))
           throw new Error('Unexpected category data');
         const data = parseRetailCatalog({
           version: 1,
@@ -106,9 +124,15 @@ async function main() {
         refreshed++;
       } catch (e) {
         failed = true;
+        const unavailable = e instanceof SourceUnavailable;
+        failures.push({ retailer, group: job.group, unavailable });
         console.error(
           `${retailer}/${job.group}: refresh failed (${e.message}); previous dates preserved`,
         );
+        if (unavailable && process.env?.GITHUB_ACTIONS === 'true')
+          console.log(
+            `::warning title=Fuente no disponible::${retailer}/${job.group}: se conservan los precios y fechas anteriores. Consulta los logs y el resumen.`,
+          );
         if (/^HTTP (403|429)$/.test(e.message)) break;
       }
       await new Promise((resolve) => setTimeout(resolve, 1100));
@@ -118,7 +142,33 @@ async function main() {
     entries.push(...rows);
     sources.push({ retailer, status: failed ? 'failed' : 'ok', attemptedAt: checkedAt });
     console.log(`${retailer}: ${valid.length} public records read; ${done.size} groups refreshed`);
+    summary.push(
+      `| ${retailerNames[retailer]} | ${done.size}/${jobs.filter((j) => j.retailer === retailer).length} | ${valid.length} | ${failed ? 'Parcial: se conservan fechas de los grupos fallidos' : 'Correcto'} |`,
+    );
   }
+  if (process.env?.GITHUB_STEP_SUMMARY)
+    await fs.appendFile(
+      process.env.GITHUB_STEP_SUMMARY,
+      [
+        '## Actualización del catálogo',
+        '',
+        !refreshed
+          ? 'No se pudo renovar ningún grupo. El archivo queda intacto.'
+          : failures.length
+            ? 'Actualización parcial. Las fuentes no disponibles conservan sus precios y fechas originales.'
+            : 'Actualización completa.',
+        '',
+        '| Cadena | Grupos renovados | Precios leídos | Estado |',
+        '| --- | --- | --- | --- |',
+        ...summary,
+        '',
+        ...failures.map(
+          (f) =>
+            `- ${f.retailer}/${f.group}: ${f.unavailable ? 'fuente no disponible' : 'error de datos o configuración'}.`,
+        ),
+        '',
+      ].join('\n'),
+    );
   if (!refreshed) throw new Error('All sources failed; file left untouched');
   const current = entries.filter((p) => p.retailer !== 'mercadona' || p.group.endsWith('@bcn1'));
   const feed = parseRetailCatalog({
@@ -130,8 +180,7 @@ async function main() {
   await fs.mkdir(path.dirname(target), { recursive: true });
   await fs.writeFile(target + '.tmp', JSON.stringify(feed, null, 2) + '\n');
   await fs.rename(target + '.tmp', target);
-  if (sources.some((s) => s.status === 'failed' && (!selected || s.retailer === selected)))
-    process.exitCode = 1;
+  if (failures.some((f) => !f.unavailable)) process.exitCode = 1;
 }
 main().catch((e) => {
   console.error(e.message);
